@@ -1,0 +1,3 @@
+aws_region   = "eu-west-1"
+ssh_key_name = "replace-with-your-existing-keypair"
+admin_cidrs  = ["203.0.113.10/32"]
