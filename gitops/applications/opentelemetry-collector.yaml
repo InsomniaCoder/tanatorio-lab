@@ -1,0 +1,80 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: opentelemetry-collector
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  source:
+    repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+    chart: opentelemetry-collector
+    targetRevision: 0.170.0
+    helm:
+      releaseName: opentelemetry-collector
+      valuesObject:
+        mode: daemonset
+        image:
+          repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s
+        command:
+          name: otelcol-k8s
+        service:
+          enabled: true
+        presets:
+          hostMetrics:
+            enabled: true
+          kubeletMetrics:
+            enabled: true
+          kubernetesAttributes:
+            enabled: true
+        config:
+          exporters:
+            prometheus:
+              endpoint: ${env:MY_POD_IP}:8889
+              resource_to_telemetry_conversion:
+                enabled: true
+          service:
+            pipelines:
+              metrics:
+                exporters:
+                  - prometheus
+        ports:
+          jaeger-compact:
+            enabled: false
+          jaeger-thrift:
+            enabled: false
+          jaeger-grpc:
+            enabled: false
+          zipkin:
+            enabled: false
+          metrics:
+            enabled: true
+            containerPort: 8889
+            servicePort: 8889
+            protocol: TCP
+        serviceMonitor:
+          enabled: true
+          metricsEndpoints:
+            - port: metrics
+              interval: 30s
+          extraLabels:
+            release: kube-prometheus-stack
+        resources:
+          requests:
+            cpu: 100m
+            memory: 192Mi
+          limits:
+            memory: 512Mi
+        useGOMEMLIMIT: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: opentelemetry
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - SkipDryRunOnMissingResource=true
