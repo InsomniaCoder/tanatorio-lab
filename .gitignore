@@ -1,0 +1,9 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+*.retry
+.DS_Store
+/kubeconfig*
+/ansible/inventory/hosts.yml
