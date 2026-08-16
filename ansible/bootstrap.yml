@@ -1,0 +1,159 @@
+---
+- name: Bootstrap the Puppet control plane
+  hosts: puppetservers
+  become: true
+  gather_facts: true
+  vars:
+    puppet_release_deb: https://apt.puppet.com/puppet8-release-noble.deb
+    puppet_environment_path: /etc/puppetlabs/code/environments/production
+  tasks:
+    - name: Require the supported bootstrap OS
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_distribution_version is version('24.04', '==')
+        fail_msg: This bootstrap currently targets Ubuntu 24.04.
+
+    - name: Set the stable node name
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+
+    - name: Resolve the Puppet server name locally
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^127\.0\.1\.1\s+'
+        line: "127.0.1.1 {{ inventory_hostname }} {{ puppet_server_name }} puppet"
+
+    - name: Install the Puppet 8 repository package
+      ansible.builtin.apt:
+        deb: "{{ puppet_release_deb }}"
+        state: present
+
+    - name: Install Puppet Server and agent
+      ansible.builtin.apt:
+        name:
+          - puppetserver
+          - puppet-agent
+        state: present
+        update_cache: true
+
+    - name: Limit Puppet Server memory for the homelab host
+      ansible.builtin.lineinfile:
+        path: /etc/default/puppetserver
+        regexp: '^JAVA_ARGS='
+        line: 'JAVA_ARGS="-Xms512m -Xmx512m"'
+      notify: Restart Puppet Server
+
+    - name: Configure Puppet Server identity
+      ansible.builtin.copy:
+        dest: /etc/puppetlabs/puppet/puppet.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [main]
+          certname = {{ puppet_server_name }}
+          server = {{ puppet_server_name }}
+          environment = production
+          runinterval = 30m
+
+          [server]
+          certname = {{ puppet_server_name }}
+          dns_alt_names = puppet,{{ puppet_server_name }}
+      notify: Restart Puppet Server
+
+    - name: Autosign only the declared RKE2 nodes
+      ansible.builtin.copy:
+        dest: /etc/puppetlabs/puppet/autosign.conf
+        owner: root
+        group: puppet
+        mode: '0640'
+        content: |
+          {% for host in groups['rke2_servers'] %}
+          {{ host }}
+          {% endfor %}
+      notify: Restart Puppet Server
+
+    - name: Create the production environment
+      ansible.builtin.file:
+        path: "{{ puppet_environment_path }}"
+        state: directory
+        owner: root
+        group: puppet
+        mode: '0755'
+
+    - name: Publish this repository's Puppet control repo
+      ansible.builtin.copy:
+        src: ../puppet/
+        dest: "{{ puppet_environment_path }}/"
+        owner: root
+        group: puppet
+        directory_mode: '0755'
+        mode: preserve
+      notify: Restart Puppet Server
+
+    - name: Start Puppet Server
+      ansible.builtin.service:
+        name: puppetserver
+        state: started
+        enabled: true
+
+    - name: Apply pending Puppet Server changes before enrolling agents
+      ansible.builtin.meta: flush_handlers
+
+  handlers:
+    - name: Restart Puppet Server
+      ansible.builtin.service:
+        name: puppetserver
+        state: restarted
+
+- name: Enrol and configure RKE2 server nodes
+  hosts: rke2_servers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Create the external-facts directory
+      ansible.builtin.file:
+        path: /etc/facter/facts.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Pass the provider-facing address to the provider-neutral Puppet profile
+      ansible.builtin.copy:
+        dest: /etc/facter/facts.d/rke2.yaml
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          ---
+          rke2_tls_san: {{ ansible_host }}
+
+    - name: Wait for the Puppet Server API
+      ansible.builtin.wait_for:
+        host: "{{ puppet_server_address }}"
+        port: 8140
+        timeout: 180
+
+    - name: Request a catalog and configure the node
+      ansible.builtin.command:
+        argv:
+          - /opt/puppetlabs/bin/puppet
+          - agent
+          - --test
+          - --server
+          - "{{ puppet_server_name }}"
+          - --certname
+          - "{{ inventory_hostname }}"
+          - --waitforcert
+          - '60'
+      register: puppet_run
+      changed_when: puppet_run.rc == 2
+      failed_when: puppet_run.rc not in [0, 2]
+
+    - name: Keep the Puppet agent reconciling periodically
+      ansible.builtin.service:
+        name: puppet
+        state: started
+        enabled: true

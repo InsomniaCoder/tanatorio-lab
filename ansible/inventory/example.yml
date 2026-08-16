@@ -1,0 +1,17 @@
+---
+all:
+  hosts:
+    tanatorio-control-1:
+      ansible_host: REPLACE_WITH_HOST
+  children:
+    puppetservers:
+      hosts:
+        tanatorio-control-1:
+    rke2_servers:
+      hosts:
+        tanatorio-control-1:
+  vars:
+    ansible_user: ubuntu
+    # Set this in hosts.yml or pass --private-key on the command line.
+    puppet_server_name: tanatorio-control-1
+    puppet_server_address: 127.0.0.1
