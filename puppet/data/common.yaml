@@ -1,6 +1,6 @@
 ---
 profile::rke2_server::version: 'v1.36.3+rke2r1'
 profile::argocd_bootstrap::version: 'v3.5.1'
-profile::argocd_bootstrap::repository: 'git@github.com:InsomniaCoder/tanatorio-lab.git'
+profile::argocd_bootstrap::repository: 'https://github.com/InsomniaCoder/tanatorio-lab.git'
 profile::argocd_bootstrap::revision: 'main'
 profile::argocd_bootstrap::path: 'gitops/clusters/homelab'

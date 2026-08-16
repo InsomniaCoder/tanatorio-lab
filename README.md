@@ -37,7 +37,6 @@ The meaningful production-like next step is three RKE2 server machines using emb
 - an existing EC2 SSH key pair and its local private key
 - AWS credentials for the target account
 - `kubectl` locally for access after bootstrap
-- a GitHub deploy key if the repository is private
 
 The default `t3.xlarge` (4 vCPUs and 16 GiB RAM) and 80 GiB disk are deliberate: Puppet Server, RKE2, Argo CD, Prometheus, and Grafana share one node, so the additional memory leaves useful headroom for metrics and application workloads.
 
@@ -80,16 +79,15 @@ kubectl get nodes
 
 `kubeconfig` is ignored by Git. The AWS address is included as an RKE2 TLS SAN by an external fact passed from the inventory.
 
-## 4. Let Argo CD read this repository
+## 4. Verify Argo CD
 
-The root Application uses the requested SSH URL. For a private repository, add the public half of a read-only deploy key in GitHub, then configure its private half without committing it:
+The root Application uses the public HTTPS repository URL, so Argo CD needs no repository credential or deploy key:
 
 ```bash
-KUBECONFIG="$PWD/kubeconfig" ./scripts/configure-argocd-repo.sh /path/to/deploy-key
 kubectl -n argocd get applications
 ```
 
-If the repository is public and SSH is not important, change `profile::argocd_bootstrap::repository` in `puppet/data/common.yaml` to `https://github.com/InsomniaCoder/tanatorio-lab.git` and rerun the playbook; no credential is then needed.
+The URL is configured through `profile::argocd_bootstrap::repository` in `puppet/data/common.yaml`.
 
 ## 5. Open Grafana and verify targets
 

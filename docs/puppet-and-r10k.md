@@ -107,7 +107,7 @@ r10k_ssh_known_hosts_file: /secure/path/github-known-hosts
 
 The private key should be a read-only GitHub deploy key without a passphrase. Ansible copies it to `/etc/puppetlabs/r10k/ssh/control-repo` with mode `0600`. Supply a `known_hosts` file whose GitHub fingerprints you have verified independently; the bootstrap deliberately does not trust the output of an unauthenticated `ssh-keyscan` automatically.
 
-The r10k deploy key and Argo CD deploy key should be different credentials. They have similar read-only access but belong to different reconcilers and should be independently replaceable.
+Argo CD is separate from this credential flow: it reads the public repository over HTTPS and does not need a deploy key.
 
 ## Working with Puppet modules
 
