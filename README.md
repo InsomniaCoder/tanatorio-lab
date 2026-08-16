@@ -39,7 +39,7 @@ The meaningful production-like next step is three RKE2 server machines using emb
 - `kubectl` locally for access after bootstrap
 - a GitHub deploy key if the repository is private
 
-The default `t3.large` and 80 GiB disk are deliberate: Puppet Server, RKE2, Argo CD, Prometheus, and Grafana on one node are too cramped on the usual tiny free-tier shapes.
+The default `t3.xlarge` (4 vCPUs and 16 GiB RAM) and 80 GiB disk are deliberate: Puppet Server, RKE2, Argo CD, Prometheus, and Grafana share one node, so the additional memory leaves useful headroom for metrics and application workloads.
 
 ## 1. Create the temporary AWS host
 

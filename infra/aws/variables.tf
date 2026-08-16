@@ -39,7 +39,7 @@ variable "ssh_key_name" {
 variable "instance_type" {
   description = "Sized for RKE2, Puppet Server, Prometheus, Grafana, and Argo CD on one host."
   type        = string
-  default     = "t3.large"
+  default     = "t3.xlarge"
 }
 
 variable "root_volume_gib" {
