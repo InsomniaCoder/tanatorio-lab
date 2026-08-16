@@ -8,7 +8,7 @@ A production-shaped, single-machine homelab. AWS supplies a **temporary machine 
 temporary now                         portable configuration
 ┌────────────────────┐   SSH         ┌──────────────────────────────┐
 │ Terraform          │──────────────▶│ Ansible (bootstrap only)     │
-│ VPC + EC2          │               │ installs Puppet Server/agent │
+│ VPC + EC2          │               │ installs Puppet + r10k       │
 └────────────────────┘               └──────────────┬───────────────┘
                                                     │ catalog over 8140
                                       ┌─────────────▼────────────────┐
@@ -63,9 +63,9 @@ ansible-playbook -i ansible/inventory/hosts.yml ansible/bootstrap.yml \
   --private-key /path/to/key
 ```
 
-The first play installs a real Puppet Server and publishes this control repo. The second play enrolls the same machine as a Puppet agent and requests a catalog over the Puppet HTTPS API. Co-location is temporary; the server and agent roles are separate inventory groups so a future Puppet Server can move elsewhere.
+The first play installs a real Puppet Server and r10k. r10k deploys the remote `main` branch as Puppet's `main` environment and keeps it current with a systemd timer. The second play enrolls the same machine as a Puppet agent and requests a catalog over the Puppet HTTPS API. Co-location is temporary; the server and agent roles are separate inventory groups so a future Puppet Server can move elsewhere.
 
-Rerun the playbook safely after Puppet changes. The agent also reconciles every 30 minutes.
+Commit and push the control-repo changes before bootstrapping: r10k reads GitHub, not the local Ansible checkout. The agent reconciles every 30 minutes. See [Puppet and r10k](docs/puppet-and-r10k.md) for the decision, deployment flow, private-repository setup, and operational commands.
 
 ## 3. Fetch kubeconfig
 

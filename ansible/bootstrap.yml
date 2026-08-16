@@ -5,7 +5,13 @@
   gather_facts: true
   vars:
     puppet_release_deb: https://apt.puppet.com/puppet8-release-noble.deb
-    puppet_environment_path: /etc/puppetlabs/code/environments/production
+    puppet_environment_root: /etc/puppetlabs/code/environments
+    r10k_config_path: /etc/puppetlabs/r10k/r10k.yaml
+    r10k_version: 5.0.3
+    r10k_git_ssh_command: >-
+      /usr/bin/ssh -o UserKnownHostsFile=/etc/puppetlabs/r10k/ssh/known_hosts
+      -o IdentitiesOnly=yes{% if r10k_ssh_private_key_file is defined %}
+      -i /etc/puppetlabs/r10k/ssh/control-repo{% endif %}
   tasks:
     - name: Require the supported bootstrap OS
       ansible.builtin.assert:
@@ -32,6 +38,7 @@
     - name: Install Puppet Server and agent
       ansible.builtin.apt:
         name:
+          - git
           - puppetserver
           - puppet-agent
         state: present
@@ -54,12 +61,13 @@
           [main]
           certname = {{ puppet_server_name }}
           server = {{ puppet_server_name }}
-          environment = production
+          environment = {{ puppet_environment_name }}
           runinterval = 30m
 
           [server]
           certname = {{ puppet_server_name }}
           dns_alt_names = puppet,{{ puppet_server_name }}
+          environment_timeout = 0
       notify: Restart Puppet Server
 
     - name: Autosign only the declared RKE2 nodes
@@ -74,23 +82,145 @@
           {% endfor %}
       notify: Restart Puppet Server
 
-    - name: Create the production environment
+    - name: Require credentials for an SSH control repository
+      ansible.builtin.assert:
+        that:
+          - r10k_ssh_private_key_file is defined
+          - r10k_ssh_known_hosts_file is defined
+        fail_msg: >-
+          An SSH control repository requires r10k_ssh_private_key_file and
+          r10k_ssh_known_hosts_file. Use the HTTPS URL for a public repository.
+      when: puppet_control_repo_url is match('^(git@|ssh://)')
+
+    - name: Check the installed r10k version
+      ansible.builtin.command:
+        argv:
+          - /opt/puppetlabs/puppet/bin/gem
+          - list
+          - --installed
+          - r10k
+          - --version
+          - "{{ r10k_version }}"
+      register: r10k_version_check
+      changed_when: false
+      failed_when: false
+
+    - name: Install the pinned r10k gem
+      ansible.builtin.command:
+        argv:
+          - /opt/puppetlabs/puppet/bin/gem
+          - install
+          - r10k
+          - --version
+          - "{{ r10k_version }}"
+          - --no-document
+      when: r10k_version_check.rc != 0
+
+    - name: Create the r10k configuration directory
       ansible.builtin.file:
-        path: "{{ puppet_environment_path }}"
+        path: /etc/puppetlabs/r10k
         state: directory
         owner: root
         group: puppet
-        mode: '0755'
+        mode: '0750'
 
-    - name: Publish this repository's Puppet control repo
+    - name: Create the r10k SSH directory
+      ansible.builtin.file:
+        path: /etc/puppetlabs/r10k/ssh
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      when: r10k_ssh_private_key_file is defined
+
+    - name: Install the control-repository deploy key
       ansible.builtin.copy:
-        src: ../puppet/
-        dest: "{{ puppet_environment_path }}/"
+        src: "{{ r10k_ssh_private_key_file }}"
+        dest: /etc/puppetlabs/r10k/ssh/control-repo
+        owner: root
+        group: root
+        mode: '0600'
+      when: r10k_ssh_private_key_file is defined
+
+    - name: Install verified SSH host keys for the control repository
+      ansible.builtin.copy:
+        src: "{{ r10k_ssh_known_hosts_file }}"
+        dest: /etc/puppetlabs/r10k/ssh/known_hosts
+        owner: root
+        group: root
+        mode: '0644'
+      when: r10k_ssh_known_hosts_file is defined
+
+    - name: Configure r10k
+      ansible.builtin.copy:
+        dest: "{{ r10k_config_path }}"
         owner: root
         group: puppet
-        directory_mode: '0755'
-        mode: preserve
-      notify: Restart Puppet Server
+        mode: '0640'
+        content: |
+          ---
+          cachedir: /var/cache/r10k
+          sources:
+            tanatorio:
+              remote: {{ puppet_control_repo_url | to_json }}
+              basedir: {{ puppet_environment_root | to_json }}
+
+    - name: Install the r10k deployment service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/r10k-deploy.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Deploy Puppet environments with r10k
+          Wants=network-online.target
+          After=network-online.target
+
+          [Service]
+          Type=oneshot
+          Environment="GIT_SSH_COMMAND={{ r10k_git_ssh_command }}"
+          ExecStart=/opt/puppetlabs/puppet/bin/r10k -c {{ r10k_config_path }} deploy environment {{ puppet_environment_name }} --puppetfile
+
+    - name: Poll the control repository periodically
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/r10k-deploy.timer
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Periodically deploy Puppet code with r10k
+
+          [Timer]
+          OnBootSec=2m
+          OnUnitActiveSec=5m
+          RandomizedDelaySec=60
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Deploy the initial Puppet environment
+      ansible.builtin.command:
+        argv:
+          - /opt/puppetlabs/puppet/bin/r10k
+          - -c
+          - "{{ r10k_config_path }}"
+          - deploy
+          - environment
+          - "{{ puppet_environment_name }}"
+          - --puppetfile
+      environment:
+        GIT_SSH_COMMAND: "{{ r10k_git_ssh_command }}"
+      register: r10k_deploy
+      changed_when: r10k_deploy.rc == 0
+
+    - name: Enable the r10k deployment timer
+      ansible.builtin.systemd_service:
+        name: r10k-deploy.timer
+        state: started
+        enabled: true
+        daemon_reload: true
 
     - name: Start Puppet Server
       ansible.builtin.service:
